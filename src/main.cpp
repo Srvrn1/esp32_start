@@ -52,7 +52,9 @@ int8_t was_dvs;                               //в каком сост был д
 int8_t state_heating;                         //состояние прогрева двигателя
 int8_t flag_msg;                              //чобы не отправлять mqtt бесконечно таймер прогрева
 
+
 int8_t flag_minuta = 1;
+int8_t count_startDVS;                       //количество попыток запуска
 uint8_t count_connect;                       // счетчик кол-ва подключений к mqtt
 int8_t flag_getTemp = 0;                     //что бы не повторять запросы ds18 несколько раз
 volatile unsigned long lastPulseTime = 0;    //для прерывания
@@ -67,9 +69,9 @@ uint8_t sec=1;
 
 Ticker timerCounter;
 WiFiClient espClient;                       //экземпляр WIFI клиента
-PubSubClient client(espClient);             // экземпляр mqtt клиента
-GyverDS18Single ds(4);                     //инициализация датчика DS18B20 на пине D4, с паразитным питанием
-AutoOTA ota("0.4", "Srvrn1/esp32_start");  //======================
+PubSubClient client(espClient);             //экземпляр mqtt клиента
+GyverDS18Single ds(4);                     //инициализация датчика DS18B20 на пине D4, 
+AutoOTA ota("0.5", "Srvrn1/esp32_start");  //======================
 
 void WiFi_connect(){
   volatile int8_t n = 2;
@@ -121,7 +123,6 @@ void callback(char* topic, byte* payload, unsigned int length) {   // Функц
   
   for (unsigned int i = 0; i < length; i++) {
     Serial.print((char)payload[i]);
-    msg[i]=(char)payload[i];
   }
   Serial.println();
 
@@ -148,6 +149,7 @@ void callback(char* topic, byte* payload, unsigned int length) {   // Функц
  
   else if(strcmp(topic, topic_start) == 0){                      //сигнал для запуска двигателя
     if(!state_heating){
+      count_startDVS = 0;
       state_heating = 1;
       Serial.println("Запуск двигателя");
     }
@@ -161,7 +163,10 @@ void callback(char* topic, byte* payload, unsigned int length) {   // Функц
 
   else if(strcmp(topic, topic_timeHot) == 0){                    //установка таймера работы двс
     if(state_dvs==2 && state_heating ){
-      count_heating = atoi(msg) * 60;
+      String data = "";
+      data += (char)payload[0];
+      data += (char)payload[1];
+      count_heating = data.toInt() * 60;
       Serial.print("таймер ");
       Serial.println(count_heating);
     }
@@ -197,7 +202,7 @@ void timer1() {
 }
 
 void reconnect_MQTT() {                                           // Функция переподключения к MQTT брокеру
-  
+  count_connect = 0;
   // Повторяем попытки до успешного подключения
   while (!client.connected()) {
     Serial.print("Попытка подключения к MQTT брокеру...");
@@ -332,7 +337,8 @@ void heating(){
     }                    
   }
 
-  if(state_dvs == 1 && count_heating < 0) {  //============если двс в состоянии запуска
+  if(state_dvs == 1 && count_heating < 0 && count_startDVS < 2) {  //============если двс в состоянии запуска
+    count_startDVS++;
     count_heating = 3;                       //засекаем время стартера
     while (count_heating && state_dvs !=2){  //крутим стартер пока не кончится время или не запустится двс
       digitalWrite(starter, HIGH);
@@ -374,7 +380,7 @@ void setup() {
   Serial.println();
   WiFi_connect();
   reconnect_MQTT();
-  ds.setResolution(10);              //Установка разрешениe датчика ds18
+  ds.setResolution(10);              //Установка разрешения датчика ds18
   Serial.println("текущая версия:  " + ota.version());
   Serial.println("Проверка обновлений...");                  //проверка обновлений
   String ver, notes;
@@ -400,6 +406,7 @@ void loop() {
   if (!client.connected()) reconnect_MQTT();    //если соединение разорвано
   client.loop();
   sensor_read();
+
   if(state_heating) heating();                //если двигатель запускается, то проверяем его состояние
   if(flag_minuta) publish();                 //отправка сообщения
   if(sec > 55 && !flag_getTemp){             //Запрос температуры
