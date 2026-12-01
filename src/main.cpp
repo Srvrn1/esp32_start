@@ -25,6 +25,7 @@ const int   Qos = 1;
      //публикация
 const char* topic_Clock = "demo/time";             //время
 const char* topic_temper_incar = "demo/t_incar";   //Температура
+const char* topic_temper_dvs = "demo/t_dvs";
 const char* topic_handbrake = "demo/hbrake";       //состояние ручника
 const char* topic_kppsens = "demo/kpp";            // 1 - нейтральная передача
 const char* topic_dvs_state = "demo/dvs_state";    //состояние двигателя
@@ -34,9 +35,9 @@ const char* topic_Clock_set = "demo/time1";        //для установки �
 const char* topic_reset = "demo/reset";            //для перезагрузки
 const char* topic_start = "demo/start";            //команда для запуска
 //----------------------------------------------------
-#define zik 16                                  // Пин зажигание
-#define starter 2                             // Стартер
-#define otopitel 17                             // печка
+#define zik 16                                 // Пин зажигание
+#define starter 2                              // Стартер
+#define otopitel 17                            // печка
 #define gabarit 18                             // габариты
 
 #define kpp_sens 19                            //КПП
@@ -66,11 +67,13 @@ uint8_t hrs=1;
 uint8_t minut=1;
 uint8_t sec=1;
 
+const uint64_t ds1 = 0x3F0000005F6B1328;     //первый термометр
+const uint64_t ds2 = 0x3B0000005FDA8228;     //второй термометр
 
 Ticker timerCounter;
 WiFiClient espClient;                       //экземпляр WIFI клиента
 PubSubClient client(espClient);             //экземпляр mqtt клиента
-GyverDS18Single ds(4);                     //инициализация датчика DS18B20 на пине D4, 
+GyverDS18 ds(4);                     //инициализация датчика DS18B20 на пине D4, 
 AutoOTA ota("0.5", "Srvrn1/esp32_start");  //======================
 
 void WiFi_connect(){
@@ -257,12 +260,12 @@ void publish(){
   } else {
     Serial.println("Ошибка публикации");
   }
-  //--------------------отправка температуры
+  //--------------================------отправка температуры в салоне
   float temp_incar;                         //темпер в салоне
-  flag_getTemp = 0;                         
-  ds.readTemp();                           //read ds18
-    
-  temp_incar=ds.getTemp();                
+  flag_getTemp = 0;         
+
+  ds.readTemp(ds2);                           //read ds18
+  temp_incar = ds.getTemp();                
 
   snprintf(msg, sizeof(msg), "%.2f", temp_incar);       //подготавливаем строку обрезаем 2 знака после запятой
   if (client.publish(topic_temper_incar, msg)) {            //публикуем
@@ -270,6 +273,19 @@ void publish(){
     Serial.print(msg);
     Serial.print(" в топик ");
     Serial.println(topic_temper_incar);
+  } else {
+    Serial.println("Ошибка публикации");
+  }
+  //====================================отправка температуры двигателя
+  ds.readTemp(ds1);                           //read ds18
+  temp_incar = ds.getTemp();                
+
+  snprintf(msg, sizeof(msg), "%.2f", temp_incar);       //подготавливаем строку обрезаем 2 знака после запятой
+  if (client.publish(topic_temper_dvs, msg)) {            //публикуем
+    Serial.print("Опубликовано: ");
+    Serial.print(msg);
+    Serial.print(" в топик ");
+    Serial.println(topic_temper_dvs);
   } else {
     Serial.println("Ошибка публикации");
   }
@@ -356,7 +372,7 @@ void heating(){
   }
 
   if(state_dvs == 2 && count_heating > 0){      //идет прогрев, отправляем время прогрева
-    if(count_heating % 60 == 0 && !flag_msg){
+    if(count_heating % 60 == 0 && !flag_msg){   //раз в минуту
       flag_msg = 1;
       char msg[4];                                     //буфер для сообщения
       snprintf(msg, sizeof(msg), "%d", count_heating/60);
